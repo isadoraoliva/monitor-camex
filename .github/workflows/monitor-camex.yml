@@ -1,0 +1,62 @@
+name: Monitor CAMEX
+
+on:
+  schedule:
+    # A cada 5 minutos (minutos 2, 7, 12... para fugir do pico da hora cheia),
+    # 24h, de segunda 00:00 a sexta 23:59 no horário de Brasília.
+    # O GitHub usa UTC (Brasília = UTC-3), por isso são duas linhas.
+    - cron: "2-59/5 3-23 * * 1-5"   # seg-sex, 00:00-20:59 de Brasília
+    - cron: "2-59/5 0-2 * * 2-6"    # ter-sáb UTC = seg-sex, 21:00-23:59 de Brasília
+  workflow_dispatch:                # botão "Run workflow" para testar na hora
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: monitor-camex
+  cancel-in-progress: false
+
+jobs:
+  gerar-feed:
+    runs-on: ubuntu-latest
+    outputs:
+      mudou: ${{ steps.salvar.outputs.mudou }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ler o gov.br e gerar o feed
+        run: python3 monitor_camex.py
+
+      - name: Salvar no repositório se algo mudou
+        id: salvar
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          if git diff --cached --quiet; then
+            echo "mudou=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "Atualiza feed CAMEX"
+            git push
+            echo "mudou=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publicar:
+    needs: gerar-feed
+    if: needs.gerar-feed.outputs.mudou == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: deploy
+        uses: actions/deploy-pages@v4
